@@ -790,6 +790,132 @@ Sub-millimetre offline error does not mean closed-loop success: see the closed-l
 
 <a id="dp-results"></a>
 
+
+### November 14: labels (a) and (b), completed training and closed-loop evaluation
+
+Both policies completed 40,000 updates on the K500 dataset (384 training episodes),
+using seed 0, batch 256, the same 65.7M-parameter temporal U-Net, world-frame
+observations, and the existing normalization/training recipe. Local execution used
+Apple MPS float32; the earlier c/c-prime runs used T4 CUDA AMP. Runs were resumed
+from checkpoints after interruptions. The trainer does not preserve MPS RNG state,
+so these are not bitwise-equivalent to uninterrupted runs.
+
+Evaluation uses `ema_40000.pt`, DDIM 16, prediction horizon 16, execution horizon 8,
+and 50 s episodes. Validation: 12 ID tables x 10 scenes. Test: 12 ID + 5 OOD tables
+x 10 scenes. Table/index pairs and sampled speeds match the existing c/c-prime CSVs.
+Current coverage is work-based (`w_min=0.06 J`); success requires uncovered <= 0.1
+and 1 kHz peak normal force <= 20 N. A source audit against commit `4e14c3a` found unchanged config, coverage, scene,
+simulation, evaluator and inference implementations: that commit already defaults to
+work coverage with 0.06 J, uncovered <= 0.1, and peak <= 20 N. Published c/c-prime
+configs also match the horizons, seed, K and DDIM settings. Historical CSVs do not
+embed a runtime metric manifest, so this verifies checked-in defaults rather than
+independently proving the exact historical execution environment.
+
+| Split | Label | Success | Mean uncovered | Mean near-surface f_n [N] | Peak > 20 N |
+|---|---|---|---|---|---|
+| Validation, ID (120) | a | 0/120 | 1.0000 | 0.42 | 0 |
+| Validation, ID (120) | b | 119/120 | 0.0003 | 9.03 | 1 |
+| Test, ID (120) | a | 0/120 | 1.0000 | 0.41 | 0 |
+| Test, ID (120) | b | 120/120 | 0.0009 | 9.04 | 0 |
+| Test, OOD (50) | a | 0/50 | 1.0000 | 0.20 | 0 |
+| Test, OOD (50) | b | 26/50 | 0.3892 | 8.72 | 3 |
+
+Overall test success: **a 0/170 (0%); b 146/170 (85.9%)**. The force column uses
+the existing evaluator's in-region, near-surface samples (height <= 5 mm),
+including samples with zero contact force; it is not expert phase-restricted sweep
+force. Episodes with no qualifying samples contribute zero.
+
+![Labels a and b: test results](results/figures/dp_ab_test_summary.png)
+
+**Findings and limits.**
+
+- **Measured-position label a fails through insufficient effective wiping.** All 170
+  tests leave uncovered fraction 1.0; none exceeds 20 N. Mean force is only 0.35 N
+  across test episodes. This is consistent with the proposal's P1 force-loss concern,
+  but does not independently verify the predicted stiffness-dependent force ratio.
+- **Commanded-target label b is a strong ID baseline.** All 120 ID tests succeed,
+  including the hard training tables. Its remaining 24 test failures are all OOD:
+  both 28-degree tables fail 10/10, the 15-degree/50k N/m table fails 1/10, and the
+  10-degree/300k N/m table fails 3/10. The 0-degree/250 N/m table succeeds 10/10.
+- **Failure counts overlap.** For b, 22/170 tests fail coverage and 3/170 exceed the
+  force limit; one fails both. These metrics do not identify the trajectory mechanism;
+  inspect rollouts before attributing them to premature lift-off or recontact impacts.
+- **Offline error does not rank task performance.** Final executed-chunk errors are
+  0.263 mm (a) and 0.737 mm (b), yet b performs much better in closed loop.
+- These are single-seed results. OOD replay diagnostics and the hybrid comparison
+  are below; fuller P1-P4 analysis and additional seeds remain future work.
+
+**Representative b failure replays (post-hoc test diagnostics, not additional training).**
+`python scripts/inspect_b_failures.py` replays checkpoint 40000 with the original
+scene/noise seeds, checks its metrics against the saved CSV, and plots the path,
+100 Hz force samples, and reconstructed work coverage. All four replayed cases
+matched the saved uncovered fraction, 1 kHz peak force, and mean-force metric.
+
+- **ID control:** `tilt20_ke2e4`, test 0, succeeds (uncovered 0.0016, peak 12.05 N).
+- **Steep-table path failure:** `tilt28_ke2e4`, test 0, maintains roughly 10 N but
+  repeatedly traverses a narrow strip near the lower boundary. It leaves 71.9%
+  uncovered, with peak 13.00 N. This case fails through spatial coverage, not force
+  loss or an excessive peak; the cause of the spatial drift is not isolated.
+- **Incomplete sweep and repeated coverage:** `tilt15_ke5e4`, test 3, leaves 22.1%
+  uncovered (peak 11.53 N). The trace shows a long loss-of-contact interval and
+  subsequent motion over previously visited lanes, while the far edge remains
+  untouched. More history or progress inputs are possible interventions, not yet tested.
+- **Hard-table recontact:** `tilt10_ke3e5`, test 6, leaves 12.0% uncovered and reaches
+  25.08 N. A long contact gap precedes the large recontact transient. This confirms
+  a recontact impact in this episode, not that every force-limit failure has that cause.
+
+![Label b: steep-table failure](results/figures/dp_b_tilt28_ke2e4_test0.png)
+
+Other replay figures:
+[ID control](results/figures/dp_b_tilt20_ke2e4_test0.png),
+[incomplete sweep](results/figures/dp_b_tilt15_ke5e4_test3.png),
+[hard-table recontact](results/figures/dp_b_tilt10_ke3e5_test6.png).
+Selected-case metrics: `results/dp/K500_b_s0_failure_cases.csv`.
+Traces stay in ignored `results/raw/b_failure_traces/`.
+
+**Hybrid force/position baseline (November 14).** The existing controller in
+`wipe/controllers.py` regulates normal force with feedforward + PI + damping and
+tracks the scripted lane path tangentially. No demonstration training is needed.
+It knows the region, normal, and lane speed, so this is a structured control baseline,
+not a learned policy with identical information and action representation.
+
+Executed on the same 170 test scene IDs and speeds with current coverage and force
+limits. Command: `PYTHONPATH=. python scripts/eval_baselines.py --method hybrid
+--split test --tables all --n 10 --K 500 --workers 4 --traces 1`.
+
+| Method | ID success | OOD success | Total | Mean uncovered | Mean near-surface f_n [N] | Peak > 20 N |
+|---|---|---|---|---|---|---|
+| a | 0/120 | 0/50 | 0/170 | 1.0000 | 0.35 | 0 |
+| b | 120/120 | 26/50 | 146/170 | 0.1151 | 8.95 | 3 |
+| c (historical) | 3/120 | 0/50 | 3/170 | see prior results | see prior results | 35 |
+| c-prime (historical) | 34/120 | 10/50 | 44/170 | see prior results | see prior results | 78 |
+| hybrid | 120/120 | 46/50 | **166/170 (97.6%)** | 0.0036 | 9.33 | 4 |
+
+Hybrid covers every episode sufficiently. All four failures occur on
+`tilt10_ke3e5`, scenes 2, 7, 8, 9, with peaks 20.78, 21.31, 21.05, 20.16 N.
+It succeeds on all 20 scenes of the two 28-degree tables, demonstrating that those
+scenes are feasible for the implemented controller. This does not isolate why the
+learned policy's world-frame path fails there.
+
+**Termination difference:** the existing hybrid runner stops at controller DONE
+or 50 s; observed durations are 19.8-40.3 s. Learned-policy evaluation always runs
+50 s. These are the existing method-specific evaluation semantics, not identical
+fixed-duration trials; this distinction matters when interpreting force peaks and
+repeated wiping. No controller gains or stopping rules were tuned on these test results.
+
+![Policies versus hybrid baseline](results/figures/dp_hybrid_test_comparison.png)
+
+Hybrid per-episode results: `results/dp/hybrid_K500_test_episodes.csv`;
+per-table metrics are appended to `results/dp/by_table.csv`.
+Replot with `python scripts/plot_policy_baseline_comparison.py`.
+
+Per-episode files: `results/dp/K500_{a,b}_s0_{val,test}_episodes.csv`.
+Per-table results: `results/dp/by_table.csv`. Plot: `scripts/plot_ab_results.py`.
+Weights remain local in `runs/K500_{a,b}_s0`; no HF upload is claimed yet.
+After uploading with `scripts/upload_runs_hf.py`, include `--steps 40000` so the
+fixed-checkpoint evaluation can be reproduced (the default only includes `ema_best.pt`).
+
+
 - **Diffusion Policy, labels (c) and (c′), K_n = 500, closed loop in Drake.**
   - Runs: `runs/K500_{c,cp}_s0`, using `ema_best.pt` (step 40k).
   - Inference: DDIM 16 steps, execute 8 of 16, 50 s per episode, 10 scenes per table.
