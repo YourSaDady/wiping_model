@@ -61,6 +61,9 @@ def main():
     ap.add_argument("--ddim-steps", type=int, default=16)
     ap.add_argument("--eval-every", type=int, default=2000)
     ap.add_argument("--patience", type=int, default=0)
+    ap.add_argument("--keep-steps", default="",
+                    help="comma list of ema_<step>.pt snapshots to keep on disk (default: keep all); "
+                         "ema_best.pt and ckpt_last.pt are always written")
     ap.add_argument("--max-episodes", type=int, default=0, help="use only the first N train/val episodes (smoke)")
     ap.add_argument("--device", default="auto")
     ap.add_argument("--amp", action="store_true", help="fp16 autocast + grad scaling (CUDA only; ~2x on a T4)")
@@ -168,6 +171,9 @@ def main():
                 json.dump(dict(step=step, val_exec_err_mm=ee), open(os.path.join(args.out, "best.json"), "w"))
             else:
                 since_best += 1
+            keep = {int(k) for k in args.keep_steps.split(",") if k}
+            if keep and step not in keep:
+                os.remove(snap)
             torch.save({"model": model.state_dict(), "ema": ema.model.state_dict(), "ema_step": ema.step,
                         "opt": opt.state_dict(), "sched": sched.state_dict(), "scaler": scaler.state_dict(),
                         "step": step, "best": best,
