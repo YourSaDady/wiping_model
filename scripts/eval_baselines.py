@@ -3,7 +3,7 @@
   scripted: the privileged scripted wiping program (the demo expert)
   hybrid:   the classical hybrid force/position controller (no table height)
 
-Usage: python scripts/eval_baselines.py --method hybrid --split test --tables all --n 50 [--K 500]
+Usage: python scripts/eval_baselines.py --method hybrid --split test --tables all --n 50 [--K 500] [--full-time]
 Appends JSON lines to results/raw/<method>_K<K>_<split>.jsonl (resumable).
 """
 import argparse
@@ -19,10 +19,11 @@ from wipe.scene import make_scene
 
 
 def job(args):
-    method, table, split, idx, K_n, trace, record = args
+    method, table, split, idx, K_n, trace, record, full = args
     sc = make_scene(table, split, idx)
     g = GAINS_BY_KN[K_n]
-    ep = run_expert(sc, g, record_q=record) if method == "scripted" else run_hybrid(sc, g, record_q=record)
+    run = run_expert if method == "scripted" else run_hybrid
+    ep = run(sc, g, record_q=record, full_time=full)
     keep = None
     if trace or record:
         keep = {"x": ep["x"].astype(np.float32), "f": ep["f"].astype(np.float32), "samples": ep["samples"]}
@@ -43,16 +44,18 @@ def main():
     ap.add_argument("--workers", type=int, default=28)
     ap.add_argument("--traces", type=int, default=0)
     ap.add_argument("--record-q", type=int, default=0)
+    ap.add_argument("--full-time", action="store_true",
+                    help="run every episode to T_MAX like the learned policies (results file gets _full)")
     args = ap.parse_args()
     tables = {"train": TRAIN_TABLES, "ood": OOD_TABLES, "all": ALL_TABLES}.get(args.tables) or \
         [t for t in ALL_TABLES if t.name in args.tables.split(",")]
-    name = f"{args.method}_K{args.K}"
+    name = f"{args.method}_K{args.K}" + ("_full" if args.full_time else "")
     out = f"results/raw/{name}_{args.split}.jsonl"
     os.makedirs("results/raw", exist_ok=True)
     done = set()
     if os.path.exists(out):
         done = {(r["table"], r["index"]) for r in map(json.loads, open(out))}
-    jobs = [(args.method, t.name, args.split, i, args.K, i < args.traces, i < args.record_q)
+    jobs = [(args.method, t.name, args.split, i, args.K, i < args.traces, i < args.record_q, args.full_time)
             for t in tables for i in range(args.n) if (t.name, i) not in done]
     print(f"{name}: {len(jobs)} episodes to run", flush=True)
     trace_dir = os.path.splitext(out)[0] + "_traces"

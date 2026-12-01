@@ -31,16 +31,22 @@ def _pack(env: WipeEnv, obs_list, x_d=None, phase=None, extra=None):
     return ep
 
 
-def run_expert(scene: Scene, gains: Gains = MAIN_GAINS, record_q=False, max_steps=None, **expert_kw):
+def run_expert(scene: Scene, gains: Gains = MAIN_GAINS, record_q=False, max_steps=None, full_time=False,
+               **expert_kw):
+    """full_time: after the expert finishes, hold its last target until T_MAX (evaluation only; the
+    demonstrations end when the expert is done)."""
     env = WipeEnv(scene, gains, record_q=record_q)
     ex = ScriptedExpert(scene, gains, **expert_kw)
     obs = env.observe()
     obs_list, xds, phases = [obs], [], []
     max_steps = max_steps or int(round(T_MAX / DT_POLICY))
-    while not ex.done and env.k < max_steps:
-        xd = ex.act(obs)
+    while (full_time or not ex.done) and env.k < max_steps:
+        if not ex.done:
+            xd = ex.act(obs)
         if ex.done:          # expert finished: no command for this step
-            break
+            if not full_time:
+                break
+            xd = xds[-1]     # full_time: hold the last target
         phases.append(PHASE_ID[ex.phase])
         xds.append(xd)
         obs = env.step(xd)
@@ -61,10 +67,13 @@ def replay_targets(scene: Scene, targets: np.ndarray, gains: Gains = MAIN_GAINS,
     return _pack(env, obs_list, xds)
 
 
-def run_hybrid(scene: Scene, gains: Gains = MAIN_GAINS, record_q=False, t_max=T_MAX, **hybrid_kw):
+def run_hybrid(scene: Scene, gains: Gains = MAIN_GAINS, record_q=False, t_max=T_MAX, full_time=False,
+               **hybrid_kw):
+    """full_time: keep simulating after DONE (the controller hovers above the last lane end) until
+    t_max, so the episode spans the same window as a learned policy's."""
     env = WipeEnv(scene, gains, controller="hybrid", record_q=record_q, hybrid_kwargs=hybrid_kw)
     obs_list, modes = [env.observe()], []
-    while env.hybrid_mode() != 4 and env.k * DT_POLICY < t_max - 1e-9:
+    while (full_time or env.hybrid_mode() != 4) and env.k * DT_POLICY < t_max - 1e-9:
         modes.append(env.hybrid_mode())
         obs_list.append(env.step())
     return _pack(env, obs_list, None, modes)

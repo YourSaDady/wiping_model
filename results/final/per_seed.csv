@@ -1,0 +1,9 @@
+method,seed,ood,sum,count
+a,0,False,0,120
+a,0,True,0,50
+b,0,False,120,120
+b,0,True,26,50
+c,0,False,3,120
+c,0,True,0,50
+cp,0,False,34,120
+cp,0,True,10,50

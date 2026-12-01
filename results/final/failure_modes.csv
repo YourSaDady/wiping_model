@@ -1,0 +1,13 @@
+method,split,n,success,coverage_only,peak_only,both
+scripted,ID,120,120,0,0,0
+scripted,OOD,50,50,0,0,0
+hybrid,ID,120,120,0,0,0
+hybrid,OOD,50,46,0,4,0
+a,ID,120,0,120,0,0
+a,OOD,50,0,50,0,0
+b,ID,120,120,0,0,0
+b,OOD,50,26,21,2,1
+c,ID,120,3,93,2,22
+c,OOD,50,0,39,0,11
+cp,ID,120,34,35,13,38
+cp,OOD,50,10,13,8,19
