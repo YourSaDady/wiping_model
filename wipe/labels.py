@@ -9,6 +9,9 @@ matrices of the controller that recorded the demo.
   (b)  x_{d,k}                                    commanded target
   (c)  x_{k+1} - K^{-1} f_{k+1}                   force-compensated (static)
   (c') x_{k+1} + K^{-1} (D xdot_{k+1} - f_{k+1})  force + damping compensated
+  (c'') (c') without its normal damping lead while in contact (f_n,k+1 > f_contact):
+        c' - 1[f_n,k+1 > f_contact] (n . K^-1 D xdot_{k+1}) n   (training-time derived label,
+        see diffusion_policy.dataset.label_cpp; needs the table normal n)
 """
 from __future__ import annotations
 
@@ -19,8 +22,9 @@ LABEL_NAMES = {"a": "(a) measured x", "b": "(b) commanded x_d", "c": "(c) x - K^
                "cp": "(c') x + K^-1(D xdot - f)"}
 
 
-def make_labels(x, xdot, f, x_d, K, D, which: str) -> np.ndarray:
-    """x, xdot, f: (T+1, 3) samples at t_0..t_T; x_d: (T, 3). Returns (T, 3)."""
+def make_labels(x, xdot, f, x_d, K, D, which: str, n=None, f_contact: float = 1.0) -> np.ndarray:
+    """x, xdot, f: (T+1, 3) samples at t_0..t_T; x_d: (T, 3); n: table normal (3,), only for
+    "cpp". Returns (T, 3)."""
     x, xdot, f, x_d = (np.asarray(a, float) for a in (x, xdot, f, x_d))
     Kinv = np.linalg.inv(K)
     if which == "a":
@@ -31,4 +35,9 @@ def make_labels(x, xdot, f, x_d, K, D, which: str) -> np.ndarray:
         return x[1:] - f[1:] @ Kinv.T
     if which == "cp":
         return x[1:] + (xdot[1:] @ D.T - f[1:]) @ Kinv.T
+    if which == "cpp":
+        n = np.asarray(n, float)
+        cp = x[1:] + (xdot[1:] @ D.T - f[1:]) @ Kinv.T
+        lead_n = (xdot[1:] @ D.T @ Kinv.T) @ n
+        return cp - ((f[1:] @ n > f_contact) * lead_n)[:, None] * n
     raise ValueError(which)

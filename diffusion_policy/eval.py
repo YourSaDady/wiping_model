@@ -108,7 +108,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--run", help="run directory of diffusion_policy/train.py")
     ap.add_argument("--ckpt", default="best", help="best | last | <step> | path")
-    ap.add_argument("--nn", choices=["a", "b", "c", "cp"], help="nearest-neighbour policy on this label instead")
+    ap.add_argument("--nn", choices=["a", "b", "c", "cp", "cpp"], help="nearest-neighbour policy on this label instead")
     ap.add_argument("--data", default="data/hf/wipe-labels", help="dataset for --nn")
     ap.add_argument("--K", type=int, default=500, help="controller K_n for --nn")
     ap.add_argument("--split", default="val", choices=["val", "test", "dev"])

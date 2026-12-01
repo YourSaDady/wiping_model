@@ -24,7 +24,7 @@ import time
 import numpy as np
 import torch
 
-from diffusion_policy.dataset import (LABELS, FRAMES, Normalizer, build_windows, load_steps, obs_dim,
+from diffusion_policy.dataset import (TRAIN_LABELS, FRAMES, Normalizer, build_windows, load_steps, obs_dim,
                                       resolve_data)
 from diffusion_policy.diffusion import DDPM, EMA
 from diffusion_policy.model import ConditionalUnet1D
@@ -44,7 +44,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", required=True, help="dataset folder or HF dataset repo id")
     ap.add_argument("--K", type=int, default=500)
-    ap.add_argument("--label", required=True, choices=LABELS)
+    ap.add_argument("--label", required=True, choices=TRAIN_LABELS)
     ap.add_argument("--frame", default="world", choices=FRAMES)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--out", required=True)

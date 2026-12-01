@@ -71,3 +71,33 @@ def test_policy_save_load_roundtrip(tmp_path):
     np.testing.assert_allclose(T1[1], T2[0], atol=1e-4)      # noise fixed per (seed, call), not by batch
     lo, hi = an.lo + X[:, None], an.hi + X[:, None]
     assert np.all(T1 >= lo - 1e-4) and np.all(T1 <= hi + 1e-4)  # clipped samples stay in the label range
+
+
+def test_cpp_label_matches_reference():
+    """(c'') derived from the CSV columns equals wipe.labels.make_labels(..., "cpp")."""
+    import pandas as pd
+    from diffusion_policy.dataset import LABEL_COLS, cols, label_cpp
+    from wipe.labels import make_labels
+    rng = np.random.default_rng(0)
+    T, th = 40, np.deg2rad(20)
+    n = np.array([0.0, -np.sin(th), np.cos(th)])
+    R = np.stack([[1.0, 0, 0], np.cross(n, [1.0, 0, 0]), n], 1)          # columns t1, t2, n
+    K = R @ np.diag([1000.0, 1000.0, 500.0]) @ R.T
+    D = R @ np.diag([110.0, 110.0, 250.0]) @ R.T
+    x, xd = rng.normal(size=(T + 1, 3)) * 0.01, rng.normal(size=(T + 1, 3)) * 0.05
+    fn = np.where(np.arange(T + 1) > T // 3, 10.0, 0.0) + rng.normal(size=T + 1) * 0.2
+    f = fn[:, None] * n
+    x_d = rng.normal(size=(T, 3))
+    ref = make_labels(x, xd, f, x_d, K, D, "cpp", n=n)
+    g = pd.DataFrame({"fn": fn[:T]})
+    for lab in ("c", "cp"):
+        g[LABEL_COLS[lab]] = make_labels(x, xd, f, x_d, K, D, lab)
+    g[cols("n")] = np.tile(n, (T, 1))
+    got = label_cpp(g)
+    # rows 0..T-2 use the next row's fn = f_n at sample t+1; the last row reuses its own fn
+    assert np.allclose(got[:-1], ref[:-1], atol=1e-6)
+    cp, c = g[LABEL_COLS["cp"]].to_numpy(), g[LABEL_COLS["c"]].to_numpy()
+    inc = fn[1:T + 1] > 1.0
+    assert np.allclose(((got - c) @ n)[:-1][inc[:-1]], 0, atol=1e-6)    # in contact: normal = (c)
+    assert np.allclose(got[:-1][~inc[:-1]], cp[:-1][~inc[:-1]], atol=1e-6)  # free space: = (c')
+    assert np.allclose(((got - cp) - ((got - cp) @ n)[:, None] * n), 0, atol=1e-6)  # tangential kept
