@@ -3,7 +3,8 @@
 Per episode (results/final/mechanism_episodes.csv):
   target offset   lead = x_d,k - x_k in the region frame (t1 lane, t2 step = up-slope, n), mean while
                   in contact (f_n > 1 N): n_offset_mm (negative = target below the ball), t2_lead_mm
-  geometry        u2 range of contact samples / L (u2 < 0: wiping below the region), lanes visited
+  geometry        u2 range of contact samples / L (u2 < 0: wiping below the region), lanes visited,
+                  overshoot_mm = how far the contact point goes past the lane ends (expert demos: 11.5 mm median)
   lift-off (F2)   first loss of contact > 1 s after the first contact: time, u2/L, lanes visited before
   recontacts (F1) contact segments after the first (100 Hz, f_n > 0.5 N, gaps >= 30 ms), landing peak
                   (max f_n within 0.1 s of touchdown), normal landing speed (20 Hz, last step before)
@@ -45,7 +46,7 @@ def episode(path):
     sc = json.loads(str(z["scene"]))
     met = json.loads(str(z["metrics"]))
     x, f, xd, S = z["x"].astype(float), z["f"].astype(float), z["xd"].astype(float), z["samples"].astype(float)
-    p0, t1, t2, n, L = (np.asarray(sc[k], float) for k in ("p0", "t1", "t2", "n")), None, None, None, sc["L"]
+    L = sc["L"]
     p0, t1, t2, n = (np.asarray(sc[k], float) for k in ("p0", "t1", "t2", "n"))
     s_lane = L / 5
     r = dict(table=sc["table"], index=sc["index"], tilt=sc["tilt_deg"], k_e=sc["k_e"], L=L,
@@ -74,10 +75,11 @@ def episode(path):
         r["first_contact_t"] = float(t[merged[0][0]])
         cs = c & (u2 > -0.02) & (u2 < L + 0.02)
         if cs.any():
+            r["overshoot_mm"] = 1e3 * float(max(u1[cs].max() - L, -u1[cs].min(), 0.0))   # past the lane ends
             r["u2_min_over_L"] = float(u2[c].min() / L)
             r["u2_max_over_L"] = float(u2[c].max() / L)
             lanes = np.round(u2[cs] / s_lane).astype(int)
-            visited = [k for k in range(6) if np.ptp(u1[cs][lanes == k]) > 0.5 * L] if len(lanes) else []
+            visited = [k for k in range(6) if (lanes == k).sum() > 1 and np.ptp(u1[cs][lanes == k]) > 0.5 * L]
             r["lanes_visited"] = len(visited)
         # first lift-off: a contact gap longer than 1 s
         for (a0, b0), (a1, b1) in zip(merged[:-1], merged[1:]):
@@ -170,6 +172,7 @@ def main():
         n=("index", "size"), success=("success", "mean"), n_offset_mm=("n_offset_mm", "mean"),
         t2_lead_mm=("t2_lead_mm", "mean"), u2_min=("u2_min_over_L", "mean"), u2_max=("u2_max_over_L", "mean"),
         lanes_visited=("lanes_visited", "mean"), recontacts=("recontacts", "mean"),
+        overshoot_mm=("overshoot_mm", "median"),
         landing_peak_median=("landing_peak_median", "median"), peak_fn=("peak_fn", "median"),
         liftoff_u2=("liftoff_u2_over_L", "median"), lanes_before_liftoff=("lanes_before_liftoff", "median"),
     ).reset_index()
@@ -203,9 +206,11 @@ def main():
         ax.set_xlabel("Table tilt [°] (k_e = 2×10⁴)", fontsize=7.5, color=INK)
         ax.set_ylabel(lab, fontsize=7.5, color=INK)
         style(ax)
-    axes[0].text(24.5, axes[0].get_ylim()[1], "held out", fontsize=7, color=INK2, ha="center", va="top")
-    axes[0].legend(ncol=len(labels), fontsize=7, frameon=False, loc="upper left", bbox_to_anchor=(0, 1.3))
-    fig.tight_layout()
+    for ax in axes:
+        ax.text(25.5, ax.get_ylim()[0], "held out", fontsize=6.5, color=INK2, ha="center", va="bottom")
+    h, l = axes[0].get_legend_handles_labels()
+    fig.legend(h, l, ncol=len(labels), fontsize=7.5, frameon=False, loc="upper center")
+    fig.tight_layout(rect=(0, 0, 1, 0.9))
     fig.savefig(f"{OUT}/fig_tilt_lead.png", dpi=220)
     plt.close(fig)
 
@@ -229,7 +234,7 @@ def main():
     fig, axes = plt.subplots(1, 2, figsize=(6.4, 2.4), facecolor=SURF)
     for ax, (col, lab) in zip(axes, [("recontacts", "Recontacts per episode"),
                                       ("landing_peak_median", "Median landing peak [N] (100 Hz)")]):
-        for l in labels:
+        for l in [l for l in labels if l != "a"]:            # (a) barely presses: its "contacts" are grazes
             d = byke[byke.label == l]
             ax.plot(d.k_e, d[col], "-o", color=COLORS[l], lw=2, ms=4.5, label=NAMES[l],
                     markeredgecolor=SURF, markeredgewidth=1)
@@ -238,8 +243,9 @@ def main():
         ax.set_ylabel(lab, fontsize=8, color=INK)
         style(ax)
     axes[1].axhline(20, color=INK2, lw=0.8, ls="--")
-    axes[0].legend(ncol=len(labels), fontsize=7, frameon=False, loc="upper left", bbox_to_anchor=(0, 1.3))
-    fig.tight_layout()
+    h, l = axes[0].get_legend_handles_labels()
+    fig.legend(h, l, ncol=len(h), fontsize=7.5, frameon=False, loc="upper center")
+    fig.tight_layout(rect=(0, 0, 1, 0.9))
     fig.savefig(f"{OUT}/fig_recontact.png", dpi=220)
     plt.close(fig)
 
